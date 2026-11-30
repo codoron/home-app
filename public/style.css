@@ -94,6 +94,14 @@ h3 .count { font-size: 13px; color: var(--muted); font-weight: 400; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 10px; }
 .chip { font-size: 13px; background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; color: var(--muted); }
 .chip.alert { color: var(--warn); background: var(--warn-bg); border-color: transparent; }
+/* Room climate strip (temperature / humidity) */
+.climate { display: flex; flex-wrap: wrap; gap: 8px; margin: -2px 0 12px; }
+.cl { display: inline-flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 7px 14px 7px 12px; box-shadow: var(--shadow); }
+.cl svg { width: 18px; height: 18px; flex: none; }
+.cl.t svg { fill: var(--on); }
+.cl.h svg { fill: #5aa9e6; }
+.cl b { font-size: 18px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.cl small { font-size: 12px; color: var(--muted); }
 
 /* Tiles */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
@@ -216,6 +224,8 @@ body.tablet #toast { bottom: 24px; }
   .quick button { padding: 12px 18px; font-size: 16px; }
   .back { padding: 10px 18px 10px 16px; font-size: 17px; }
   .chip { font-size: 15px; padding: 6px 12px; }
+  .cl b { font-size: 21px; }
+  .cl small { font-size: 14px; }
 }
 
 /* Wide / landscape: side navigation on the right */

@@ -35,6 +35,7 @@ const P = {
   power: 'M11 2h2v10h-2zm-4.2 3.3 1.4 1.4A6 6 0 1 0 15.8 6.7l1.4-1.4A8 8 0 1 1 6.8 5.3z',
   door: 'M5 2h14v20h-2V4H7v18H5zm9 9a1 1 0 1 1 0 2 1 1 0 0 1 0-2z',
   temp: 'M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0z',
+  drop: 'M12 2c3 4.5 7 8.5 7 13a7 7 0 0 1-14 0c0-4.5 4-8.5 7-13z',
   fan: 'M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm1-9c4 0 5 3 3 6l-2 3 4-1c3-1 6 0 6 4 0 3-3 3-6 2l-4-2 1 4c1 3 0 6-4 6-3 0-3-3-2-6l2-4-4 1c-3 1-6 0-6-4 0-3 3-3 6-2l4 2-1-4c-1-3 0-5 3-5z',
   star: 'M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z',
   up: 'M12 7l7 8H5z', down: 'M12 17 5 9h14z', stop: 'M7 7h10v10H7z',
@@ -181,13 +182,26 @@ function tile(id, opts = {}) {
   return `<div class="${cls.join(' ')}" data-key="${esc(id)}" data-tap="${esc(id)}" role="button" tabindex="0">${star}${head}${label}</div>`;
 }
 
+// Room climate: the first temperature and humidity sensors as one quiet strip (rounded, no device names)
+const num = (e) => { const v = parseFloat(e && e.state); return Number.isFinite(v) ? v : null; };
+function climateStrip(list) {
+  const t = list.find((e) => e.device_class === 'temperature' && num(e) !== null);
+  const h = list.find((e) => e.device_class === 'humidity' && num(e) !== null);
+  if (!t && !h) return { html: '', used: new Set() };
+  const cell = (cls, ic, val, lbl) => `<span class="cl ${cls}"><svg viewBox="0 0 24 24"><path d="${P[ic]}"/></svg><b>\u2066${val}\u2069</b><small>${lbl}</small></span>`;
+  const html = `<div class="climate">${t ? cell('t', 'temp', `${Math.round(num(t) * 10) / 10}°`, 'טמפרטורה') : ''}${h ? cell('h', 'drop', `${Math.round(num(h))}%`, 'לחות') : ''}</div>`;
+  return { html, used: new Set([t, h].filter(Boolean).map((e) => e.id)) };
+}
+
 function sensorChips(ids) {
   const own = camSensors();
-  const chips = ids.map(ent).filter((e) => e && SENSOR.includes(dom(e.id)) && !isContact(e) && e.state !== 'unavailable' && !own.has(e.id)).map((e) => {
+  const list = ids.map(ent).filter((e) => e && SENSOR.includes(dom(e.id)) && !isContact(e) && e.state !== 'unavailable' && !own.has(e.id));
+  const cl = climateStrip(list);
+  const chips = list.filter((e) => !cl.used.has(e.id)).map((e) => {
     const alert = dom(e.id) === 'binary_sensor' && e.state === 'on' && !['motion', 'occupancy'].includes(e.device_class);
     return `<span class="chip ${alert ? 'alert' : ''}">${esc(e.name)}: ${esc(stateText(e))}</span>`;
   });
-  return chips.length ? `<div class="chips">${chips.join('')}</div>` : '';
+  return cl.html + (chips.length ? `<div class="chips">${chips.join('')}</div>` : '');
 }
 
 const grid = (ids, opts) => {
