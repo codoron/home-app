@@ -1,0 +1,141 @@
+# Matan's room - Broadlink package (2026-11-30)
+# AC (IR)        -> RM4 mini in Matan's room (192.168.1.144, MAC a8:dd:ec:12:75:10) => remote.rm_matan
+# Fan + light RF -> learned on RM Old (MAC 78:0f:77:18:1d:10)                       => remote.rm_old
+#   codes from the BroadLink app scene "Matan's room" via Proxyman (hex -> b64:, already b2 = 433 MHz)
+# The fan (and its light) get power from Matan's TC2 wall switch light.matan_light:
+#   every fan / fan-light command turns it on first (2 s for the receiver to wake); fan off = TC2 off.
+# In HA give these the area "Matan's room": the 4 fan scripts, the 3 AC scripts, light.matan_fan_light.
+# The home app groups them into "מאוורר" and "מזגן" cards; the fan light joins the "תאורה" card.
+
+# Remembers whether the fan light is on (its RF button is a toggle). input_number so the app doesn't list it.
+input_number:
+  matan_fan_light_mem:
+    name: "Matan fan light memory"
+    min: 0
+    max: 1
+    step: 1
+    mode: box
+
+script:
+  matan_fan_low:
+    alias: "Matan fan low"
+    icon: mdi:fan-speed-1
+    mode: queued
+    sequence:
+      - if: "{{ not is_state('light.matan_light', 'on') }}"
+        then:
+          - action: light.turn_on
+            target: {entity_id: light.matan_light}
+          - delay: {seconds: 2}
+      - action: remote.send_command
+        target: {entity_id: remote.rm_old}
+        data:
+          command: "b64:sisyABYKFgsLFgsXFgsLFhYLChgWCwoWCxYXCwsXFgoWCwsXChYWCwsWFwsLFwsWCxYWCwvmAAAAAAAA"
+
+  matan_fan_medium:
+    alias: "Matan fan medium"
+    icon: mdi:fan-speed-2
+    mode: queued
+    sequence:
+      - if: "{{ not is_state('light.matan_light', 'on') }}"
+        then:
+          - action: light.turn_on
+            target: {entity_id: light.matan_light}
+          - delay: {seconds: 2}
+      - action: remote.send_command
+        target: {entity_id: remote.rm_old}
+        data:
+          command: "b64:sjIyABcLFgsKFwsWFgsXCxYLFgsXCwsXCxYWCwsXChYWCwoXCxcWCwsWFgsKFhcLFgsWCwvmAAAAAAAA"
+
+  matan_fan_high:
+    alias: "Matan fan high"
+    icon: mdi:fan-speed-3
+    mode: queued
+    sequence:
+      - if: "{{ not is_state('light.matan_light', 'on') }}"
+        then:
+          - action: light.turn_on
+            target: {entity_id: light.matan_light}
+          - delay: {seconds: 2}
+      - action: remote.send_command
+        target: {entity_id: remote.rm_old}
+        data:
+          command: "b64:smMyABcKFwsXCwsWFwoLFhcLFwsXCgsWFwsXCwsWFwoXChcLCxYXCxcLCxcLFgsWCxYLFwvmAAAAAAAA"
+
+  matan_fan_off:
+    alias: "Matan fan off"
+    icon: mdi:fan-off
+    sequence:
+      - action: light.turn_off
+        target: {entity_id: light.matan_light}
+
+  matan_ac_off:
+    alias: "Matan AC off"
+    icon: mdi:air-conditioner
+    sequence:
+      - action: remote.send_command
+        target: {entity_id: remote.rm_matan}
+        data:
+          command: "b64:JgC2AQABH5EUEhUSFDUVERY2ExMUERYSFBIVEhU1FDUWEhMTFBMUExQRFRIVEhURFhEUNhURFRMUEhQSFRMUExM2FRITNhURFRMUNRUTEwACgRQSFREWERUSFRIUEhQTFBMUExQRFRIVEhURFRMTExQ1FRMUEhQSFRMTExQSFREWEhQTFBIUExQSFBMUNRUSFBQTAAUBAAEgjxURFhEVNRUSFDcTEhUSFBMUEhUSFTUUNRUSFRIVERUTExMUEhURFhIUEhU1FBIVEhURFhIUEhQTFDUVNRU1FRIVEhQ2FBEWAAJ/FRIVEhYQFRMTExQSFRMTEhUSFREWERUSFBMUEhUSFBIVEhUSFRITExQ1FRIVEhUSFBMTFBMSFRIVNxI2FBIVNhQABQAAASCPFhEVEhUSFRITFBMTFBIVEhQSFRIVERUSFBQTExQTFBEVExQSFREWEhMTFBMUEhURFRMUEhURFRMTExQ1FhIUNBYSFTUUEhUAAoETExQTFBEVEhUSFREWERQTFRIUERYSFBMUEhUSFBMTExQTFBIVEhQSFRIVERUTExQTEhUSFREVExQSFDUVEhU1FAANBQ=="
+
+  matan_ac_cool_24:
+    alias: "Matan AC cool 24"
+    icon: mdi:snowflake
+    sequence:
+      - action: remote.send_command
+        target: {entity_id: remote.rm_matan}
+        data:
+          command: "b64:JgC2AQABIJAVNBUSFRIVNRQ2FTUUNhQSFRIUEhQTFDYVEhQSFBMUExQRFRIVERYSFBIUNRY1FBIVExMSFRIVEhU1FBIVNRUSFBIVNRUSFQACfxU2ExMUEhUSFTUUExQSFRIUEhURFhIUEhQTFBMUEhQ1FRMTFBMTFBMUEhQSFRIVERUSFBQTExQSFRIUEhU1FBQTAAUBAAEekRU1FBIVEhQ2FDUVNhM2FRIVEhQSFBMUNRUSFRIVEhMTFBMUExQSFBIVERY2EzYUExMTFBMUEhQSFTYUNRU2ExQTExQ2FBIUAAKAFRIUExQSFRMTEhUSFREWERUSFBMUExMTFBIVEhUSFBMTExQSFRMTEhU1FBQTNRYSFBIVERUTExMUEhURFhIUExQABQAAAR+RFBIUExQSFREWEhQSFBIVEhQUExIVERYRFRIVEhQSFRMTEhUSFREVExQSFBIVExMTFBIVERYRFRMUEhQ1FRIVNhMTFDUVEhUAAoAUEhQTFBMUERUSFRIVEhQTFBIUEhUSFBIVERYRFhIUEhQTFBMTExQSFREWERUSFRIUExQTExIVEhUSFTUUExQ2FAANBQ=="
+
+  matan_ac_heat_28:
+    alias: "Matan AC heat 28"
+    icon: mdi:fire
+    sequence:
+      - action: remote.send_command
+        target: {entity_id: remote.rm_matan}
+        data:
+          command: "b64:JgC2AQABH5EUEhcQFDUVNhQ2FBIUExQTExMUEhU1FDUWEhUSFBIUExQSFRIUEhUSFREWNBU1FBMUExQTFBEVExQ1FREVNhQTExMUNRYRFAACghURFBIVERYSFBMUEhQTFBMTExQSFRIVERQUExMUERY2FBIUEhUTExMUEhUSFREUFBQSFBMUEhQSFRIVNRQSFTUUAAUBAAEgkBQSFREWNRQ4EjYUEhQSFRIVEhUSFDUVNhMTFBMUEhQSFRIVERYSFBMTExQ2FDYUERYRFRIVEhQSFTUVNRQ2FREWERQ1FhIUAAKCEhMUExQRFRIVEhURFhITFBMTFBMUEhURFRIUExQTFBIUEhUSFRIVEhM2FRIUEhUSFREVExQTExIVNRU1FRIVEhQABQAAASCPFRMUEhQSFRIVEhUSFBMTExQTFBEWEhQSFREWEhMUExMUEhUSFRIUEhQSFRIVERUSFREWERYSExMUExQ1FRIUNRUTFDUUEhUAAoEUEhUSFRITExQSFRIVERUTFBIUExQSFBQTEhUSFREVExQSFBMUExMSFRIVERYRFBQTExQTFBEVExQSFTUUExQ1FQANBQ=="
+
+template:
+  - light:
+      - name: "Matan fan light"
+        unique_id: matan_fan_light
+        state: "{{ is_state('light.matan_light', 'on') and states('input_number.matan_fan_light_mem') | int(0) == 1 }}"
+        turn_on:
+          - if: "{{ not (is_state('light.matan_light', 'on') and states('input_number.matan_fan_light_mem') | int(0) == 1) }}"
+            then:
+              - if: "{{ not is_state('light.matan_light', 'on') }}"
+                then:
+                  - action: light.turn_on
+                    target: {entity_id: light.matan_light}
+                  - delay: {seconds: 2}
+              - action: remote.send_command
+                target: {entity_id: remote.rm_old}
+                data:
+                  command: "b64:soYyABYLFgsKFgsXFgsWCxYLChcWCwsXChYXCgoWCxcWChYLCxYWCwoXFgsKFxYLFgsLFgvmAAAAAAAA"
+              - action: input_number.set_value
+                target: {entity_id: input_number.matan_fan_light_mem}
+                data: {value: 1}
+        turn_off:
+          - if: "{{ is_state('light.matan_light', 'on') and states('input_number.matan_fan_light_mem') | int(0) == 1 }}"
+            then:
+              - action: remote.send_command
+                target: {entity_id: remote.rm_old}
+                data:
+                  command: "b64:soYyABYLFgsKFgsXFgsWCxYLChcWCwsXChYXCgoWCxcWChYLCxYWCwoXFgsKFxYLFgsLFgvmAAAAAAAA"
+          - action: input_number.set_value
+            target: {entity_id: input_number.matan_fan_light_mem}
+            data: {value: 0}
+
+automation:
+  # Wall switch off = the fan and its light lose power
+  - id: matan_wall_off_reset
+    alias: "Matan wall off - reset fan light"
+    triggers:
+      - trigger: state
+        entity_id: light.matan_light
+        to: "off"
+    actions:
+      - action: input_number.set_value
+        target: {entity_id: input_number.matan_fan_light_mem}
+        data: {value: 0}
