@@ -268,6 +268,16 @@ module.exports = ({ ha, view, fetchHouse, getCfg, runCalls, db, dom, objId, getM
     return out.join('\n');
   }
 
+  // who is where (from view(): already limited to what this member may know)
+  function peopleList(v) {
+    const t = (ms) => new Date(ms).toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
+    return (v.people || []).map((p) => {
+      const st = p.state === 'home' ? 'בבית' : p.state === 'zone' ? (p.near ? 'קרוב לבית (עד 2 ק"מ)' : 'ב' + (p.zoneName || 'אזור מוכר')) : p.state === 'away' ? 'לא בבית' : 'לא ידוע (הטלפון לא מדווח)';
+      const extra = [p.since ? 'since ' + t(p.since) : '', p.km != null && p.state !== 'home' ? p.km.toFixed(1) + ' km from home' : ''].filter(Boolean).join(', ');
+      return `- ${p.name}: ${st}${extra ? ' (' + extra + ')' : ''}`;
+    }).join('\n');
+  }
+
   function systemPrompt(m, v, cfg, channel) {
     const now = new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' });
     const who = m.role === 'tablet' ? 'whoever in the family is standing at the shared living-room tablet'
@@ -284,6 +294,7 @@ Rules:
 - For "all lights" in a room, prefer that room's "lights all on/off" script if one exists; otherwise turn each light on/off.
 - Lights driven by RF are one-way, so their state may be stale; don't argue about it.
 - For questions about the home ("what's on?", "is the door locked?"), answer from the states below. Don't invent states.
+- "Who is home?" / "where is X?" → answer from the People section below (from the family's phones). Never give coordinates or addresses. Someone not listed has no phone connected, so you don't know where they are; say so.
 - A TV is two devices: the box (media_player, has a real on/off state) and sometimes a screen with an IR power *toggle* script.
 - To turn a TV on and/or set a channel, just call tv_channel (or control turn_on on the box): if the box was off, the system turns on the box AND the screen itself and waits for boot. Don't call the screen script yourself for this.
 - If the box was already on (the tool note says so), the screen is assumed on. Mention briefly that if the screen is dark they can say "תדליק את המסך".
@@ -293,7 +304,10 @@ ${channel === 'app' ? `- Reminders: "תזכיר לי בעוד X / בשעה HH:MM
 - "מה התזכורות שלי?" → list_reminders. To cancel / move / postpone / reword one: list_reminders first (unless you already have the id), then change_reminder. If it's unclear which one, ask.\n` : ''}- Unlocking a door needs a confirmation; the tool will tell you. Then ask the user to ${channel === 'app' ? 'say or tap "כן"' : 'reply "כן"'}.
 
 Devices this user may use (id | name | state):
-${deviceList(v, cfg)}`;
+${deviceList(v, cfg)}
+
+People (where each family member's phone is):
+${peopleList(v) || '(no phones connected)'}`;
   }
 
   // A box that is off, or was just turned on, drops the first key presses: wake it and give it time to boot.
