@@ -54,6 +54,7 @@ const P = {
   home: 'M12 3 3 10v10a1 1 0 0 0 1 1h5v-6h6v6h5a1 1 0 0 0 1-1V10z',
   drag: 'M7 4h3v3H7zm7 0h3v3h-3zM7 10.5h3v3H7zm7 0h3v3h-3zM7 17h3v3H7zm7 0h3v3h-3z',
   moon: 'M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z',
+  pin: 'M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 4.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z',
   full: 'M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z',
   unfull: 'M8 4h2v6H4V8h4zm6 0h2v4h4v2h-6zM4 14h6v6H8v-4H4zm10 0h6v2h-4v4h-2z',
   save: 'M11 3h2v9.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4 3.3 3.3zM4 18h16v2H4z',
@@ -240,12 +241,14 @@ function viewMine() {
   const room = S.data.areas.find((a) => a.id === me.room) || null;
   const favs = myFavs().filter(favOk);
   let h = `<h2>שלום, ${esc(me.name.split(' ')[0])}</h2>`;
+  h += whoStrip();
   h += pushCard(true);
   h += quickActions(allControllable());
 
   h += `<div class="sec-head"><h3>המועדפים שלי</h3>${favs.length > 1 ? editBtn('fav') : ''}</div>`;
   h += favs.length ? sortGrid('fav', favs.map((id) => tile(id)).join('')) : `<div class="hint">אין עדיין מועדפים. לחצו על ☆ בפינה של כל מכשיר כדי להוסיף אותו לכאן.</div>`;
   h += viewReminders();
+  h += myLocCard();
 
   if (room) {
     const canChange = me.role === 'parent';
@@ -331,6 +334,7 @@ function viewRooms() {
   const mine = S.data.me.room;
   const areas = ordered(S.data.areas.filter((a) => a.entities.length).sort((a, b) => (b.id === mine) - (a.id === mine)), layoutOf('rooms'), (a) => a.id);
   let h = isTablet() ? homeStatus() : `<div class="sec-head"><h2>הבית</h2>${editBtn('rooms')}</div>`;
+  h += whoStrip();
   h += quickActions(allControllable());
   if (isTablet()) {
     // the tablet has no menu: shared favorites sit on the house screen itself
@@ -388,6 +392,7 @@ window.addEventListener('popstate', () => {
   // closing a sheet with × steps history back once; that step must not also leave the room
   if (S.skipPop) { S.skipPop = false; return; }
   if (S.cam) { closeCam(false); return; }
+  if (S.psheet) { closePeople(false); return; }
   if (S.remote) { closeRemote(false); return; }
   if (S.gsheet) { closeGroup(false); return; }
   if (S.rsheet) { closeRemSheet(false); return; }
@@ -402,6 +407,7 @@ function viewFamily() {
   const areaOpts = (sel) => `<option value="">— בלי חדר —</option>` + S.data.allAreas.map((a) => `<option value="${esc(a.id)}" ${a.id === sel ? 'selected' : ''}>${esc(areaName(a))}</option>`).join('');
   const nameOfArea = (id) => { const a = S.data.allAreas.find((x) => x.id === id); return a ? areaName(a) : 'בלי חדר'; };
 
+  const personOpts = (sel) => `<option value="">📍 מיקום: לפי השם</option>` + (S.data.personIds || []).map((p) => `<option value="${esc(p.id)}" ${p.id === sel ? 'selected' : ''}>📍 ${esc(p.name)}</option>`).join('');
   let h = `<h2>המשפחה</h2>`;
   h += `<div class="list">`;
   for (const m of S.members) {
@@ -409,6 +415,7 @@ function viewFamily() {
       ? `<div class="edit-row">
           <select data-mrole="${esc(m.id)}">${Object.entries(ROLE).map(([k, v]) => `<option value="${k}" ${m.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
           <select data-mroom="${esc(m.id)}">${areaOpts(m.room)}</select>
+          ${m.role !== 'tablet' && (S.data.personIds || []).length ? `<select data-mperson="${esc(m.id)}" title="הטלפון שמראה איפה הוא/היא">${personOpts(m.person)}</select>` : ''}
           ${m.role !== 'tablet' ? `<input class="phone-in" data-mphone="${esc(m.id)}" value="${esc(fmtPhone(m.phone))}" placeholder="טלפון לוואטסאפ" inputmode="tel" dir="ltr">` : ''}
           ${m.id !== me.email ? `<button class="btn small" data-wa="${esc(m.id)}">הזמנה בוואטסאפ</button><button class="btn small" data-mail="${esc(m.id)}">במייל</button><button class="btn small danger" data-mdel="${esc(m.id)}">הסרה</button>` : ''}
         </div>`
@@ -451,6 +458,7 @@ function render() {
   if (S.remote && !R.edit && !R.num) renderRemote();
   if (S.gsheet) renderGroup();
   if (S.cam) renderCamInfo();
+  if (S.psheet) renderPeople();
   camTick();
   document.body.classList.toggle('arranging', !!S.edit);
   initSortables();
@@ -774,6 +782,7 @@ for (const ev of ['pointerdown', 'keydown', 'scroll']) addEventListener(ev, () =
 setInterval(() => {
   if (!isTablet() || Date.now() - lastTouch < 60000) return;
   if (S.cam) { closeCam(true); return; }
+  if (S.psheet) { closePeople(true); return; }
   if (S.remote) { closeRemote(true); return; }
   if (S.gsheet) { closeGroup(true); return; }
   if (S.rsheet) { closeRemSheet(true); return; }
@@ -782,6 +791,161 @@ setInterval(() => {
     S.tab = 'rooms'; render(); window.scrollTo(0, 0);
   }
 }, 5000);
+
+
+/* ---------- who is where (HA person.* entities, located by the HA Companion app on each phone) ---------- */
+// The server sends `people` (everyone: home / near home / zone / away) and, for parents, exact positions + `zones`.
+const people = () => (S.data && S.data.people) || [];
+function pStat(p) {
+  if (p.state === 'home') return { k: 'home', label: 'בבית' };
+  if (p.state === 'zone') return p.near ? { k: 'near', label: 'קרוב לבית' } : { k: 'zone', label: p.zoneName || 'באזור מוכר' };
+  if (p.state === 'away') return { k: 'away', label: 'לא בבית' };
+  return { k: 'unknown', label: 'לא ידוע' };
+}
+const pFirst = (p) => String(p.name || '').trim().split(/\s+/)[0] || '?';
+const pInit = (p) => esc(pFirst(p)[0]);
+function fmtKm(km) {
+  if (km == null) return '';
+  if (km < 0.95) return `${Math.max(50, Math.round((km * 1000) / 50) * 50)} מ׳`;
+  return `${km < 10 ? km.toFixed(1) : Math.round(km)} ק״מ`;
+}
+function sinceText(t) {
+  if (!t) return '';
+  const d = new Date(t);
+  if (d.toDateString() === new Date().toDateString()) return 'מ־' + hhmm(t);
+  return 'מ־' + d.toLocaleDateString('he-IL', { weekday: 'short' }) + ' ' + hhmm(t);
+}
+function whoStrip() {
+  const ps = people();
+  if (!ps.length) return '';
+  return `<button class="who-strip" data-people aria-label="איפה כולם">${ps.map((p) => {
+    const st = pStat(p);
+    return `<span class="ws ${st.k}"><span class="ws-av">${pInit(p)}</span><span class="ws-t"><b>${esc(pFirst(p))}</b><small>${esc(st.label)}</small></span></span>`;
+  }).join('')}<span class="ws-go" aria-hidden="true">›</span></button>`;
+}
+
+const PM = { map: null, layers: null, mk: {}, sig: '', fitted: false };
+function openPeople() {
+  S.psheet = true;
+  history.pushState({ psheet: 1 }, '');
+  let el = document.getElementById('psheet');
+  if (!el) { el = document.createElement('div'); el.id = 'psheet'; el.className = 'sheet'; document.body.appendChild(el); }
+  el.innerHTML = `<div class="r-backdrop" data-rclose></div>
+  <div class="r-sheet p-sheet" role="dialog" aria-label="איפה כולם">
+    <div class="r-head">
+      <div class="r-title"><span class="h-ic sm">${svg('pin')}</span><div><b>איפה כולם</b><small>לפי הטלפונים (אפליקציית Home Assistant)</small></div></div>
+      <button class="r-x" data-rclose aria-label="סגירה">×</button>
+    </div>
+    <div id="pMap" class="p-map" dir="ltr" hidden></div>
+    <div id="pList" class="p-list"></div>
+  </div>`;
+  PM.sig = ''; PM.fitted = false;
+  renderPeople();
+  requestAnimationFrame(() => el.classList.add('open'));
+  setTimeout(() => PM.map && PM.map.invalidateSize(), 320);
+}
+function closePeople(viaHistory) {
+  const el = document.getElementById('psheet');
+  S.psheet = false;
+  if (el) el.classList.remove('open');
+  setTimeout(() => { if (!S.psheet && PM.map) { PM.map.remove(); PM.map = null; } }, 300);
+  if (viaHistory) { S.skipPop = true; history.back(); }
+}
+function personCard(p) {
+  const st = pStat(p);
+  const exact = p.lat != null;
+  const away = st.k !== 'home' && p.km != null;
+  const sub = [st.label, sinceText(p.since)].filter(Boolean).join(' · ');
+  return `<button class="p-card ${st.k}" ${exact ? `data-pfocus="${esc(p.id)}"` : 'disabled'}>
+    <span class="p-av">${pInit(p)}</span>
+    <span class="p-who"><b>${esc(p.name)}${p.mine ? ' <span class="tag">אני</span>' : ''}</b><small>${esc(sub)}</small>
+      ${!exact && !p.share && S.data.me.role === 'parent' ? '<small class="p-note">משתפ/ת רק בבית / לא בבית</small>' : ''}</span>
+    <span class="p-meta">${away ? `<b>${esc(fmtKm(p.km))}</b>` : ''}${p.upd ? `<small>עודכן ${esc(ago(p.upd))}</small>` : ''}</span>
+  </button>`;
+}
+function renderPeople() {
+  if (!S.psheet || !document.getElementById('psheet')) return;
+  const ps = people();
+  $('#pList').innerHTML = ps.length ? ps.map(personCard).join('')
+    : `<div class="hint">אף אחד עוד לא מחובר. מתקינים בטלפון את אפליקציית Home Assistant, מתחברים, ומשייכים את הטלפון לאדם ב־HA (Settings ← People).</div>`;
+  const pos = ps.filter((p) => p.lat != null);
+  const box = $('#pMap');
+  box.hidden = !pos.length;
+  if (pos.length) drawMap(pos);
+}
+
+let leafletP = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  leafletP = leafletP || new Promise((res, rej) => {
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'vendor/leaflet/leaflet.css'; document.head.appendChild(l);
+    const s = document.createElement('script'); s.src = 'vendor/leaflet/leaflet.js';
+    s.onload = res; s.onerror = () => { leafletP = null; rej(new Error('leaflet')); };
+    document.head.appendChild(s);
+  });
+  return leafletP;
+}
+async function drawMap(pos) {
+  try { await loadLeaflet(); } catch { return; }
+  const box = document.getElementById('pMap');
+  if (!S.psheet || !box || !window.L) return;
+  if (!PM.map || PM.map.getContainer() !== box) {
+    if (PM.map) PM.map.remove();
+    PM.map = L.map(box, { zoomControl: true });
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(PM.map);
+    PM.layers = L.layerGroup().addTo(PM.map);
+    PM.sig = ''; PM.fitted = false;
+  }
+  const zones = S.data.zones || [];
+  const sig = JSON.stringify([pos.map((p) => [p.id, p.lat, p.lon, p.state, p.near]), zones.map((z) => [z.id, z.lat, z.lon, z.r])]);
+  if (sig === PM.sig) return;
+  PM.sig = sig;
+  PM.layers.clearLayers(); PM.mk = {};
+  for (const z of zones) {
+    if (z.passive && z.id !== 'zone.home') continue;
+    L.circle([z.lat, z.lon], { radius: z.r, color: z.id === 'zone.home' ? '#3c8d93' : '#f2a93b', weight: 1.5, fillOpacity: z.id === 'zone.home' ? 0.15 : 0.05, interactive: false }).addTo(PM.layers);
+  }
+  const home = zones.find((z) => z.id === 'zone.home');
+  if (home) L.marker([home.lat, home.lon], { icon: L.divIcon({ className: '', html: `<div class="map-home">${svg('home')}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }), interactive: false, keyboard: false }).addTo(PM.layers);
+  for (const p of pos) {
+    const st = pStat(p);
+    const icon = L.divIcon({ className: '', html: `<div class="map-pin ${st.k}"><span>${pInit(p)}</span></div>`, iconSize: [36, 36], iconAnchor: [18, 18] });
+    PM.mk[p.id] = L.marker([p.lat, p.lon], { icon, title: pFirst(p), zIndexOffset: 500 })
+      .bindTooltip(`${esc(pFirst(p))} · ${esc(st.label)}`, { direction: 'top', offset: [0, -16] }).addTo(PM.layers);
+  }
+  if (!PM.fitted) {
+    PM.fitted = true;
+    const b = L.latLngBounds(pos.map((p) => [p.lat, p.lon]));
+    if (home) b.extend([home.lat, home.lon]);
+    PM.map.fitBounds(b.pad(0.3), { maxZoom: 15 });
+  }
+}
+function focusPerson(id) {
+  const p = people().find((x) => x.id === id);
+  if (!p || p.lat == null || !PM.map) return;
+  PM.map.setView([p.lat, p.lon], 16, { animate: true });
+  if (PM.mk[id]) PM.mk[id].openTooltip();
+  document.getElementById('pMap').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+// "שלי": my own location sharing (parents see exact positions unless I choose status only)
+function myLocCard() {
+  const p = people().find((x) => x.mine);
+  if (!p || isTablet()) return '';
+  const share = S.data.me.locShare !== 'status';
+  return `<div class="card loc-card"><div class="who"><b>📍 המיקום שלי</b><small>${esc(pStat(p).label)}${p.since ? ' · ' + esc(sinceText(p.since)) : ''}</small></div>
+    <div class="seg" role="group" aria-label="מה לשתף">
+      <button class="${share ? 'sel' : ''}" data-locshare="exact">מיקום מדויק</button>
+      <button class="${share ? '' : 'sel'}" data-locshare="status">רק בבית / לא בבית</button>
+    </div>
+    <small class="hello">${share ? 'ההורים רואים איפה את/ה על המפה.' : 'כולם רואים רק אם את/ה בבית או לא.'}</small></div>`;
+}
+async function setLocShare(v) {
+  if (!['exact', 'status'].includes(v) || S.data.me.locShare === v) return;
+  S.data.me.locShare = v; render();
+  try { await updateDoc(doc(db, 'members', S.data.me.email), { locShare: v }); toast('נשמר ✓'); }
+  catch { toast('השמירה נכשלה'); load(); }
+}
 
 
 /* ---------- cameras (ONVIF via HA; pictures come through the camSnap function) ---------- */
@@ -1596,6 +1760,13 @@ document.addEventListener('click', async (ev) => {
     if ('camsave' in ds) return camSave();
     return;
   }
+  if (t.closest('#psheet')) {
+    if ('rclose' in ds) return closePeople(true);
+    if (ds.pfocus) return focusPerson(ds.pfocus);
+    return;
+  }
+  if ('people' in ds) return openPeople();
+  if (ds.locshare) return setLocShare(ds.locshare);
   if (t.closest('#gsheet')) {
     if ('rclose' in ds) return closeGroup(true);
     if (ds.gall) return groupAll(ds.gall === 'on');
@@ -1647,6 +1818,7 @@ document.addEventListener('change', async (ev) => {
   try {
     if (ds.mrole) await updateDoc(doc(db, 'members', ds.mrole), { role: t.value });
     if (ds.mroom) await updateDoc(doc(db, 'members', ds.mroom), { room: t.value || null });
+    if (ds.mperson) { await updateDoc(doc(db, 'members', ds.mperson), { person: t.value || null }); toast('נשמר ✓ (יתעדכן תוך דקה)'); }
     if (ds.mphone) {
       const ph = normPhone(t.value);
       if (t.value.trim() && !/^972\d{8,9}$/.test(ph)) { toast('מספר לא תקין'); return; }

@@ -140,10 +140,82 @@ async function getCams() {
   return camCache;
 }
 
+// All members (to link HA person.* entities to them). Cached like config.
+let memCache = null, memAt = 0;
+async function getMembers() {
+  if (memCache && Date.now() - memAt < 60 * 1000) return memCache;
+  try {
+    const snap = await db.collection('members').get();
+    memCache = snap.docs.map((d) => ({ email: d.id, ...d.data() }));
+  } catch (e) { memCache = memCache || []; }
+  memAt = Date.now();
+  return memCache;
+}
+
+// Who is where: HA person.* entities that have a phone tracker (HA Companion app), and the zones.
+// Everyone sees home / near home / away; exact position and distance only for parents (not the shared tablet),
+// and only for people who share it (members/{email}.locShare != 'status'). Your own position you always see.
+const kmBetween = (a, b) => {
+  const R = 6371, rad = (x) => (x * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+};
+function whoIsWhere(m, states, members) {
+  const zones = states.filter((s) => dom(s.entity_id) === 'zone' && s.attributes.latitude != null);
+  const home = zones.find((z) => z.entity_id === 'zone.home');
+  const homePos = home && { lat: home.attributes.latitude, lon: home.attributes.longitude };
+  const exactViewer = m.role === 'parent';
+  const first = (n) => String(n || '').trim().split(/\s+/)[0].toLowerCase();
+  const people = [];
+  for (const s of states) {
+    if (dom(s.entity_id) !== 'person') continue;
+    const a = s.attributes || {};
+    const owner = members.find((x) => x.person === s.entity_id) ||
+      members.find((x) => !x.person && x.name && first(x.name) === first(a.friendly_name));
+    if (!(a.device_trackers || []).length && !owner) continue;   // e.g. the admin user's person, with no phone
+    if (owner && owner.role === 'tablet') continue;
+    const mine = !!owner && owner.email === m.email;
+    const share = mine || !owner || owner.locShare !== 'status';
+    // person state: 'home', 'not_home', or the friendly name of the zone it is in
+    let zone = s.state === 'home' ? 'zone.home' : null;
+    if (!zone && !['not_home', 'unknown', 'unavailable'].includes(s.state)) {
+      const z = zones.find((x) => (x.attributes.friendly_name || '') === s.state);
+      zone = z ? z.entity_id : null;
+    }
+    const hidden = !share && !!zone && zone !== 'zone.home';
+    if (hidden) zone = null;   // status only: home or not (and not when they entered some other zone)
+    const zn = zone && zone !== 'zone.home' ? (zones.find((x) => x.entity_id === zone).attributes.friendly_name || '') : '';
+    const o = {
+      id: s.entity_id, name: owner ? owner.name : (a.friendly_name || objId(s.entity_id)), email: owner ? owner.email : null, mine,
+      state: ['unknown', 'unavailable'].includes(s.state) ? 'unknown' : zone === 'zone.home' ? 'home' : zone ? 'zone' : 'away',
+      zone, zoneName: zn, near: !!zone && /near|קרוב/i.test(zone + ' ' + zn),
+      since: s.last_changed && !hidden ? Date.parse(s.last_changed) : null, share: owner ? owner.locShare !== 'status' : true,
+    };
+    if ((exactViewer && share) || mine) {
+      if (a.latitude != null) {
+        o.lat = a.latitude; o.lon = a.longitude; o.acc = a.gps_accuracy || null;
+        o.upd = s.last_updated ? Date.parse(s.last_updated) : null;
+        if (homePos) o.km = Math.round(kmBetween(homePos, { lat: o.lat, lon: o.lon }) * 100) / 100;
+      }
+    }
+    people.push(o);
+  }
+  // home first, then near home, then by name
+  const rank = (p) => ({ home: 0, zone: p.near ? 1 : 2, away: 3, unknown: 4 }[p.state]);
+  people.sort((x, y) => rank(x) - rank(y) || String(x.name).localeCompare(String(y.name), 'he'));
+  const out = { people };
+  if (exactViewer || people.some((p) => p.lat != null)) {
+    out.zones = zones.map((z) => ({ id: z.entity_id, name: z.attributes.friendly_name || objId(z.entity_id),
+      lat: z.attributes.latitude, lon: z.attributes.longitude, r: z.attributes.radius || 100, passive: !!z.attributes.passive }));
+  }
+  return out;
+}
+
 // what view() needs from HA and Firestore; started early (in parallel with the member lookup) by the callers
-const fetchHouse = () => Promise.all([getAreas(), ha('/api/states'), getCfg(), getCams()]);
+const fetchHouse = () => Promise.all([getAreas(), ha('/api/states'), getCfg(), getCams(), getMembers()]);
 async function view(m, pre) {
-  const [areas, states, cfg, cams = {}] = await (pre || fetchHouse());
+  const [areas, states, cfg, cams = {}, members = []] = await (pre || fetchHouse());
   // the shared living-room tablet controls the whole house, like a parent
   const parent = m.role === 'parent' || m.role === 'tablet';
   const byId = {};
@@ -241,8 +313,10 @@ async function view(m, pre) {
   for (const a of outAreas) a.entities = a.entities.filter((e) => dom(e) !== 'remote');
   const otherTiles = other.filter((e) => dom(e) !== 'remote');
 
+  let where = { people: [] };
+  try { where = whoIsWhere(m, states, members); } catch (e) { console.error('whoIsWhere', e.message); }
   return { areas: outAreas, other: otherTiles, entities, allAreas: areas.map((a) => ({ id: a.id, name: a.name })), sharedAreas: cfg.sharedAreas || [],
-    channels: Array.isArray(cfg.channels) ? cfg.channels : DEFAULT_CHANNELS };
+    channels: Array.isArray(cfg.channels) ? cfg.channels : DEFAULT_CHANNELS, ...where };
 }
 
 exports.haStates = onCall(SECRETS, async (req) => {
@@ -261,7 +335,10 @@ exports.haStates = onCall(SECRETS, async (req) => {
   }
   v.runs = runs;
   return {
-    me: { email: m.email, name: m.name, role: m.role, room: m.room || null, favorites: m.favorites || [], layout: m.layout || {}, admin: !!m.admin || SYS.includes(m.email) },
+    me: { email: m.email, name: m.name, role: m.role, room: m.room || null, favorites: m.favorites || [], layout: m.layout || {}, admin: !!m.admin || SYS.includes(m.email),
+      locShare: m.locShare || 'exact' },
+    // linking a member to an HA person (family tab): admins get every person entity
+    ...(m.admin || SYS.includes(m.email) ? { personIds: (await (pre || fetchHouse()))[1].filter((s) => dom(s.entity_id) === 'person').map((s) => ({ id: s.entity_id, name: s.attributes.friendly_name || s.entity_id })) } : {}),
     ...v,
   };
 });

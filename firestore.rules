@@ -10,13 +10,13 @@ service cloud.firestore {
     function isParent() { return isMember() && me().role == 'parent'; }
     function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
 
-    // members/{email}: name, role (parent|child), room, favorites, admin, phone
+    // members/{email}: name, role (parent|child), room, favorites, admin, phone, person (HA person.*), locShare (exact|status)
     match /members/{e} {
       allow read: if isMember() || sys();
       allow create, delete: if isAdmin();
       allow update: if isAdmin()
         // everyone edits their own favorites; parents pick their room, a child picks it only once
-        || (signed() && email() == e && changed().hasOnly(['favorites', 'room', 'layout'])
+        || (signed() && email() == e && changed().hasOnly(['favorites', 'room', 'layout', 'locShare'])
             && (!changed().hasAny(['room']) || resource.data.role == 'parent' || resource.data.get('room', null) == null))
         // parents can move a child to a room
         || (isParent() && resource.data.role == 'child' && changed().hasOnly(['room']));
