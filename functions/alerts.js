@@ -154,5 +154,5 @@ module.exports = ({ ha, db, getMember, getCfg, HA_URL, HA_TOKEN, WA_TOKEN }) => 
     res.json({ ok: true, ...r, spoke });
   });
 
-  return { pushToken, homeEvent };
+  return { pushToken, homeEvent, push, recipients };
 };

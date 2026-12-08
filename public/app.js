@@ -1534,14 +1534,14 @@ function viewReminders() {
     return `<div class="rem${d === 0 ? ' today' : ''}">
       <button class="rem-main" data-remedit="${esc(r.id)}" aria-label="עריכה">
         <span class="rem-when"><b>${hhmm(r.at)}</b><small>${dayLabel(d, r.at)}</small></span>
-        <span class="rem-what"><b>${esc(r.text)}</b><small>${[theirs ? esc(r.name || 'הטאבלט') : '', soon, r.speakerName ? '🔊 ' + esc(r.speakerName) : ''].filter(Boolean).join(' · ')}</small></span>
+        <span class="rem-what"><b>${esc(r.text)}</b><small>${[theirs ? esc(r.name || 'הטאבלט') : '', soon, r.kind === 'action' ? '⚡ פעולה בבית' : r.speakerName ? '🔊 ' + esc(r.speakerName) : ''].filter(Boolean).join(' · ')}</small></span>
       </button>
       <button class="rem-x${confirm ? ' sure' : ''}" data-remcancel="${esc(r.id)}" aria-label="ביטול התזכורת">${confirm ? 'לבטל?' : '×'}</button>
     </div>`;
   };
   let h = `<div class="sec-head"><h3>${svg('bell')} התזכורות ${isTablet() ? 'של הטאבלט' : 'שלי'}</h3><button class="btn small" data-remadd>${svg('plus')}תזכורת</button></div>`;
   h += mine.length ? `<div class="rems">${mine.map((r) => row(r)).join('')}</div>`
-    : `<div class="hint">אין תזכורות. אפשר להוסיף כאן, או לבקש מהמיקרופון: "תזכיר לי בעוד 20 דקות להוציא את הכביסה".</div>`;
+    : `<div class="hint">אין תזכורות. אפשר להוסיף כאן, או לבקש מהמיקרופון: "תזכיר לי בעוד 20 דקות להוציא את הכביסה" או "תכבה את מסך הטלוויזיה בסלון בעוד חצי שעה".</div>`;
   if (others.length) h += `<h3 class="rem-others">תזכורות של הילדים</h3><div class="rems">${others.map((r) => row(r, true)).join('')}</div>`;
   return h;
 }
@@ -1568,7 +1568,7 @@ function openRemSheet(id) {
   const r = id && S.rem.find((x) => x.id === id);
   if (id && !r) return;
   const at = r ? r.at : Math.ceil((Date.now() + 30 * 60000) / (5 * 60000)) * (5 * 60000);
-  S.remForm = { id: r ? r.id : null, text: r ? r.text : '', day: Math.max(0, dayDiff(at)), time: new Date(at).toTimeString().slice(0, 5), owner: r && r.email !== S.data.me.email ? r.name : '' };
+  S.remForm = { id: r ? r.id : null, kind: r && r.kind === 'action' ? 'action' : 'say', ent: '', act: '', text: r ? r.text : '', day: Math.max(0, dayDiff(at)), time: new Date(at).toTimeString().slice(0, 5), owner: r && r.email !== S.data.me.email ? r.name : '' };
   S.rsheet = id || 'new';
   history.pushState({ rsheet: S.rsheet }, '');
   let el = document.getElementById('rsheet');
@@ -1581,6 +1581,31 @@ function closeRemSheet(viaHistory) {
   S.rsheet = null;
   if (el) el.classList.remove('open');
   if (viaHistory) { S.skipPop = true; history.back(); }
+}
+// scheduled device actions: what may be picked in the sheet (the member's own devices, by room)
+const SCHED_ACTS = {
+  light: [['turn_on', 'הדלקה'], ['turn_off', 'כיבוי']], switch: [['turn_on', 'הדלקה'], ['turn_off', 'כיבוי']],
+  input_boolean: [['turn_on', 'הדלקה'], ['turn_off', 'כיבוי']], fan: [['turn_on', 'הדלקה'], ['turn_off', 'כיבוי']],
+  media_player: [['turn_on', 'הדלקה'], ['turn_off', 'כיבוי']], climate: [['turn_on', 'הדלקה'], ['turn_off', 'כיבוי']],
+  cover: [['open', 'פתיחה'], ['close', 'סגירה']], lock: [['lock', 'נעילה']],
+  script: [['run', 'הפעלה']], scene: [['run', 'הפעלה']], button: [['run', 'הפעלה']],
+};
+function schedDevices() {
+  const ents = S.data.entities || {};
+  const hidden = new Set(), screen = {};
+  for (const e of Object.values(ents)) {
+    if (e.remote) hidden.add(e.remote);
+    for (const k of ['vol_up', 'vol_down', 'vol_mute']) if (e[k]) hidden.add(e[k]);
+    if (e.vol_power) screen[e.vol_power] = e;
+  }
+  const item = (id) => {
+    const e = ents[id];
+    if (!e || hidden.has(id) || !SCHED_ACTS[id.split('.')[0]]) return null;
+    return { id, name: screen[id] ? 'מסך ' + screen[id].name : e.name, screen: !!screen[id] };
+  };
+  const groups = S.data.areas.map((a) => ({ name: areaName(a), items: a.entities.map(item).filter(Boolean) }));
+  groups.push({ name: 'פעולות נוספות', items: (S.data.other || []).map(item).filter(Boolean) });
+  return groups.filter((g) => g.items.length);
 }
 function remAt() {
   const f = remForm();
@@ -1600,21 +1625,31 @@ function renderRemSheet(keep) {
   }).join('');
   const at = remAt();
   const past = at && at < Date.now() + 30 * 1000;
+  const act = f.kind === 'action';
+  const devs = act && !f.id ? schedDevices() : [];
+  // a TV screen is one IR toggle: "כיבוי" / "הדלקה" send the same command (the choice only names it)
+  const isScreen = act && f.ent && Object.values(S.data.entities || {}).some((x) => x.vol_power === f.ent);
+  const acts = act && f.ent ? (isScreen ? [['turn_off', 'כיבוי'], ['turn_on', 'הדלקה']] : SCHED_ACTS[f.ent.split('.')[0]] || []) : [];
+  if (acts.length && !acts.some(([k]) => k === f.act)) f.act = acts[0][0];
   el.innerHTML = `<div class="r-backdrop" data-rclose></div>
   <div class="r-sheet rem-sheet" role="dialog" aria-label="תזכורת">
     <div class="r-head">
-      <div class="r-title"><span class="h-ic sm">${svg('bell')}</span><div><b>${f.id ? 'עריכת תזכורת' : 'תזכורת חדשה'}</b><small>${f.owner ? 'של ' + esc(f.owner) + ' · ' : ''}תושמע ברמקול של הבית</small></div></div>
+      <div class="r-title"><span class="h-ic sm">${svg('bell')}</span><div><b>${f.id ? (act ? 'עריכת פעולה מתוזמנת' : 'עריכת תזכורת') : (act ? 'פעולה מתוזמנת' : 'תזכורת חדשה')}</b><small>${f.owner ? 'של ' + esc(f.owner) + ' · ' : ''}${act ? 'תתבצע בבית בזמן שנקבע' : 'תושמע ברמקול של הבית'}</small></div></div>
       <button class="r-x" data-rclose aria-label="סגירה">×</button>
     </div>
     <form id="remFormEl" class="rem-form" autocomplete="off">
-      <label>מה להזכיר<input id="remText" maxlength="200" value="${esc(f.text)}" placeholder="למשל: לכבות את הגז" required></label>
+      ${f.id ? '' : `<div class="chips rem-kind"><button type="button" class="chip${act ? '' : ' on'}" data-remkind="say">🔊 הקראה</button><button type="button" class="chip${act ? ' on' : ''}" data-remkind="action">⚡ פעולה</button></div>`}
+      ${!act ? `<label>מה להזכיר<input id="remText" maxlength="200" value="${esc(f.text)}" placeholder="למשל: לכבות את הגז" required></label>`
+        : f.id ? `<div class="rem-act-name">⚡ ${esc(f.text)}</div>`
+        : `<label>מכשיר<select id="remEnt" required><option value="">בחירה…</option>${devs.map((g) => `<optgroup label="${esc(g.name)}">${g.items.map((x) => `<option value="${esc(x.id)}"${x.id === f.ent ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}</select></label>
+          ${acts.length ? `<div class="rem-lbl">פעולה</div><div class="chips">${acts.map(([k, l]) => `<button type="button" class="chip${f.act === k ? ' on' : ''}" data-remact="${k}">${l}</button>`).join('')}</div>` : ''}`}
       <div class="rem-lbl">מתי</div>
       <div class="chips">${days}</div>
       <label class="rem-time">בשעה<input id="remTime" type="time" value="${esc(f.time)}" required></label>
       <p class="rem-hint${past ? ' bad' : ''}" id="remHint">${past ? 'השעה הזו כבר עברה' : at ? `${dayLabel(f.day, at)} ב-${hhmm(at)}${inText(at) ? ' · ' + inText(at) : ''}` : ''}</p>
       <div class="rem-actions">
         <button type="submit" class="btn primary" id="remSave">${f.id ? 'שמירה' : 'הוספה'}</button>
-        ${f.id ? `<button type="button" class="btn danger" data-remdel>ביטול התזכורת</button>` : ''}
+        ${f.id ? `<button type="button" class="btn danger" data-remdel>${act ? 'ביטול הפעולה' : 'ביטול התזכורת'}</button>` : ''}
       </div>
     </form>
   </div>`;
@@ -1623,6 +1658,7 @@ document.addEventListener('input', (ev) => {
   if (!ev.target.closest('#rsheet')) return;
   const f = remForm();
   if (ev.target.id === 'remText') f.text = ev.target.value;
+  if (ev.target.id === 'remEnt') { f.ent = ev.target.value; f.act = ''; return renderRemSheet(true); }
   if (ev.target.id === 'remTime') {
     f.time = ev.target.value;
     const at = remAt(), hint = $('#remHint'), past = at && at < Date.now() + 30 * 1000;
@@ -1633,16 +1669,20 @@ document.addEventListener('submit', async (ev) => {
   if (ev.target.id !== 'remFormEl') return;
   ev.preventDefault();
   const f = remForm();
-  f.text = $('#remText').value.trim(); f.time = $('#remTime').value;
+  const act = f.kind === 'action';
+  if (!act) f.text = $('#remText').value.trim();
+  f.time = $('#remTime').value;
   const at = remAt();
-  if (!f.text) return toast('מה להזכיר?');
+  if (!act && !f.text) return toast('מה להזכיר?');
+  if (act && !f.id && (!f.ent || !f.act)) return toast('בחרו מכשיר ופעולה');
   if (!at || at < Date.now() + 30 * 1000) return toast('השעה הזו כבר עברה');
   const btn = $('#remSave'); btn.disabled = true; btn.textContent = 'שומר…';
   try {
-    if (f.id) await remOps({ op: 'update', id: f.id, text: f.text, at });
+    if (f.id) await remOps(act ? { op: 'update', id: f.id, at } : { op: 'update', id: f.id, text: f.text, at });
+    else if (act) await remOps({ op: 'add', kind: 'action', entity_id: f.ent, action: f.act, at });
     else await remOps({ op: 'add', text: f.text, at });
     closeRemSheet(true);
-    toast(f.id ? 'התזכורת עודכנה' : `תזכורת ל${dayLabel(f.day, at)} ב-${hhmm(at)}`);
+    toast(f.id ? (act ? 'הפעולה עודכנה' : 'התזכורת עודכנה') : `${act ? 'פעולה' : 'תזכורת'} ל${dayLabel(f.day, at)} ב-${hhmm(at)}`);
   } catch (e) {
     btn.disabled = false; btn.textContent = f.id ? 'שמירה' : 'הוספה';
     toast('לא הצלחתי לשמור: ' + (e.message || ''));
@@ -1752,6 +1792,8 @@ document.addEventListener('click', async (ev) => {
   if (t.closest('#rsheet')) {
     if ('rclose' in ds) return closeRemSheet(true);
     if (ds.remday != null) { remForm().day = Number(ds.remday); return renderRemSheet(true); }
+    if (ds.remkind) { remForm().kind = ds.remkind; return renderRemSheet(true); }
+    if (ds.remact) { remForm().act = ds.remact; return renderRemSheet(true); }
     if ('remdel' in ds) return cancelReminder(S.rsheet, true);
   }
   if (t.closest('#camsheet')) {

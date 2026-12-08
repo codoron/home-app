@@ -460,6 +460,9 @@ body.tablet .v-msg.me { font-size: 18px; }
 .rem-form label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--muted); }
 .rem-form input { font: inherit; font-size: 17px; color: var(--ink); padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); outline: none; }
 .rem-form input:focus { border-color: var(--on); }
+.rem-form select { font: inherit; font-size: 17px; color: var(--ink); padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); outline: none; }
+.rem-form select:focus { border-color: var(--on); }
+.rem-act-name { font-size: 17px; padding: 6px 2px; }
 .rem-lbl { font-size: 14px; color: var(--muted); }
 .rem-form .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .rem-form .chip { padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 15px; cursor: pointer; }

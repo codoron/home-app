@@ -26,7 +26,7 @@ const normPhone = (p) => {
   return d;
 };
 
-module.exports = ({ ha, view, fetchHouse, getCfg, runCalls, db, dom, objId, getMember, HA_URL, HA_TOKEN }) => {
+module.exports = ({ ha, view, fetchHouse, getCfg, runCalls, db, dom, objId, getMember, SERVICES, HA_URL, HA_TOKEN }) => {
   let genai = null;
   async function gemini() {
     if (!genai) {
@@ -109,14 +109,30 @@ module.exports = ({ ha, view, fetchHouse, getCfg, runCalls, db, dom, objId, getM
       required: ['text'],
     },
   };
+  // app only: run a device action later (instead of speaking), executed by the same `reminders` scheduler
+  const SCHEDULE_TOOL = {
+    name: 'schedule_action',
+    description: 'Schedule a device action for later (e.g. "turn off the living-room TV screen in 30 minutes"). Same entity_id/action as control, plus either minutes (from now) or at (HH:MM, Israel time, the next time it comes). For another day use minutes.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        entity_id: { type: 'STRING', description: 'Exact id from the device list' },
+        action: { type: 'STRING', enum: ['turn_on', 'turn_off', 'open', 'close', 'stop', 'lock', 'run', 'set_temperature'] },
+        temperature: { type: 'NUMBER', description: 'Only for set_temperature' },
+        minutes: { type: 'NUMBER', description: 'In how many minutes from now (up to 7 days)' },
+        at: { type: 'STRING', description: 'Clock time HH:MM (Israel), instead of minutes' },
+      },
+      required: ['entity_id', 'action'],
+    },
+  };
   const LIST_REMINDERS_TOOL = {
     name: 'list_reminders',
-    description: "List the user's pending spoken reminders (id, text, when). Use before changing or cancelling one.",
+    description: "List the user's pending reminders and scheduled actions (id, text, when, kind say|action). Use before changing or cancelling one.",
     parameters: { type: 'OBJECT', properties: {} },
   };
   const CHANGE_REMINDER_TOOL = {
     name: 'change_reminder',
-    description: 'Cancel or change one pending reminder (id from list_reminders). Give cancel=true, or any of: minutes (new time, from now), at (new HH:MM), postpone_minutes (push the current time later), text.',
+    description: 'Cancel or change one pending reminder or scheduled action (id from list_reminders). Give cancel=true, or any of: minutes (new time, from now), at (new HH:MM), postpone_minutes (push the current time later), text (spoken reminders only).',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -131,7 +147,7 @@ module.exports = ({ ha, view, fetchHouse, getCfg, runCalls, db, dom, objId, getM
     },
   };
   const toolsFor = (channel) => channel === 'app'
-    ? [{ functionDeclarations: [...TOOLS[0].functionDeclarations, REMIND_TOOL, LIST_REMINDERS_TOOL, CHANGE_REMINDER_TOOL] }] : TOOLS;
+    ? [{ functionDeclarations: [...TOOLS[0].functionDeclarations, REMIND_TOOL, SCHEDULE_TOOL, LIST_REMINDERS_TOOL, CHANGE_REMINDER_TOOL] }] : TOOLS;
 
   const REM_MAX = 7 * 24 * 60;   // minutes ahead
   const fmtAt = (at) => new Date(at).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -149,7 +165,7 @@ module.exports = ({ ha, view, fetchHouse, getCfg, runCalls, db, dom, objId, getM
   async function listReminders(m) {
     const q = await db.collection('reminders').where('email', '==', m.email).where('status', '==', 'pending').get();
     return q.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => a.at - b.at)
-      .map((r) => ({ id: r.id, text: r.text, when: fmtAt(r.at) }));
+      .map((r) => ({ id: r.id, text: r.text, when: fmtAt(r.at), kind: r.kind === 'action' ? 'action' : 'say' }));
   }
   // owner, or a parent (for the kids' reminders)
   async function changeReminder(m, id, a) {
@@ -162,7 +178,7 @@ module.exports = ({ ha, view, fetchHouse, getCfg, runCalls, db, dom, objId, getM
     const upd = {};
     const at = newTime(a, r.at);
     if (at) upd.at = at;
-    if (a.text != null) { const t = String(a.text).trim().slice(0, 200); if (!t) throw new HttpsError('invalid-argument', 'empty text'); upd.text = t; }
+    if (a.text != null && r.kind !== 'action') { const t = String(a.text).trim().slice(0, 200); if (!t) throw new HttpsError('invalid-argument', 'empty text'); upd.text = t; }
     if (!Object.keys(upd).length) throw new HttpsError('invalid-argument', 'nothing to change');
     upd.tries = 0; upd.edited = Date.now(); upd.editedBy = m.email;
     await ref.update(upd);
@@ -213,6 +229,31 @@ module.exports = ({ ha, view, fetchHouse, getCfg, runCalls, db, dom, objId, getM
     if (open.size >= 20) throw new HttpsError('resource-exhausted', 'too many pending reminders (20)');
     const ref = await db.collection('reminders').add({ email: m.email, name: m.role === 'tablet' ? '' : (m.name || ''), text, speaker: sp.id, speakerName: sp.name || '', at, status: 'pending', created: Date.now() });
     return { status: 'scheduled', id: ref.id, at: fmtAt(at), speaker: sp.name };
+  }
+
+  // A device action at a set time (kind 'action'): checked now with the same rules as `control`, and again when it runs.
+  const ACT_HE = { turn_on: 'הדלקת', turn_off: 'כיבוי', open: 'פתיחת', close: 'סגירת', stop: 'עצירת', lock: 'נעילת', run: 'הפעלת', set_temperature: 'כיוון' };
+  async function addAction(m, v, a) {
+    if (a.action === 'unlock') throw new HttpsError('invalid-argument', 'אי אפשר לתזמן פתיחת מנעול');
+    // a TV screen's IR power toggle: "turn off/on the screen" sends the same toggle; the words are kept for the label
+    const tv = Object.values(v.entities).find((x) => x.remote && x.vol_power === a.entity_id);
+    const verb = a.action;
+    if (tv && ['turn_on', 'turn_off'].includes(a.action)) a = { ...a, action: 'run' };
+    const call = toCall(v, 'control', a);
+    if (call.s === 'unlock') throw new HttpsError('invalid-argument', 'אי אפשר לתזמן פתיחת מנעול');
+    const e = v.entities[call.e];
+    if (!e) throw new HttpsError('permission-denied', 'אין הרשאה ל־' + call.e);
+    if (call.s === 'set_temperature' && !(Number(a.temperature) >= 10 && Number(a.temperature) <= 35)) throw new HttpsError('invalid-argument', 'טמפרטורה לא תקינה');
+    if (!(SERVICES[dom(call.e)] || []).includes(call.s)) throw new HttpsError('invalid-argument', 'פעולה לא מותרת');
+    const at = newTime(a);
+    if (!at) throw new HttpsError('invalid-argument', 'give a time: minutes from now or HH:MM');
+    const open = await db.collection('reminders').where('email', '==', m.email).where('status', '==', 'pending').get();
+    if (open.size >= 20) throw new HttpsError('resource-exhausted', 'too many pending reminders (20)');
+    const name = String(tv ? 'מסך ' + tv.name : (e.name || call.e)).slice(0, 80);
+    const text = `${ACT_HE[verb] || 'הפעלת'} ${name}${call.s === 'set_temperature' ? ' ל-' + call.data.temperature + '°' : ''}`;
+    const ref = await db.collection('reminders').add({ kind: 'action', email: m.email, name: m.role === 'tablet' ? '' : (m.name || ''), text, entityName: name,
+      call: call.data ? call : { e: call.e, s: call.s }, action: String(a.action), at, status: 'pending', created: Date.now() });
+    return { status: 'scheduled', id: ref.id, at: fmtAt(at), action: text };
   }
 
   function toCall(v, name, a) {
@@ -301,7 +342,8 @@ Rules:
 - Run the screen power script only when the user explicitly talks about the screen being dark/off, or to turn the TV off (turn off the box and run the screen script once). Never toggle the screen twice.
 - After acting, confirm briefly what you did. If a tool returns an error, explain it simply.
 ${channel === 'app' ? `- Reminders: "תזכיר לי בעוד X / בשעה HH:MM ..." → call remind right away, without asking which speaker (omit speaker; it is spoken on the house Google speaker, in the living room). Then confirm the time and speaker from the tool result. Reminders work up to 7 days ahead.
-- "מה התזכורות שלי?" → list_reminders. To cancel / move / postpone / reword one: list_reminders first (unless you already have the id), then change_reminder. If it's unclear which one, ask.\n` : ''}- Unlocking a door needs a confirmation; the tool will tell you. Then ask the user to ${channel === 'app' ? 'say or tap "כן"' : 'reply "כן"'}.
+- Scheduled actions: "תכבה את X בעוד חצי שעה" / "תדליק את המזגן ב-22:00" → call schedule_action (same entity_id and action you would give control, plus minutes or at). Don't act now. For the TV screen use its power toggle script with action turn_off or turn_on, as the user said (it is a toggle; it is sent once). Then confirm what and when from the tool result. Door unlocking can't be scheduled.
+- "מה התזכורות שלי?" → list_reminders (it also lists scheduled actions). To cancel / move / postpone / reword one: list_reminders first (unless you already have the id), then change_reminder. If it's unclear which one, ask.\n` : ''}- Unlocking a door needs a confirmation; the tool will tell you. Then ask the user to ${channel === 'app' ? 'say or tap "כן"' : 'reply "כן"'}.
 
 Devices this user may use (id | name | state):
 ${deviceList(v, cfg)}
@@ -437,6 +479,14 @@ ${peopleList(v) || '(no phones connected)'}`;
             parts.push({ functionResponse: { name: fc.name, response } });
             continue;
           }
+          if (fc.name === 'schedule_action') {
+            if (channel !== 'app') throw new HttpsError('failed-precondition', 'scheduled actions only from the app');
+            response = await addAction(m, v, fc.args || {});
+            acted = true;
+            console.log('schedule_action', JSON.stringify(fc.args), response.status);
+            parts.push({ functionResponse: { name: fc.name, response } });
+            continue;
+          }
           if (fc.name === 'remind') {
             if (channel !== 'app') throw new HttpsError('failed-precondition', 'reminders only from the app');
             response = await addReminder(m, v, fc.args || {});
@@ -558,12 +608,13 @@ ${peopleList(v) || '(no phones connected)'}`;
   });
 
   // ---- the reminders screen in the app: add / update / cancel (reading is direct from Firestore, see rules) ----
-  // data: { op: 'add', text, at (ms) } | { op: 'update', id, text?, at? } | { op: 'cancel', id }
+  // data: { op: 'add', text, at (ms) } | { op: 'add', kind: 'action', entity_id, action, at } | { op: 'update', id, text?, at? } | { op: 'cancel', id }
   const reminderOps = onCall({ secrets: [HA_URL, HA_TOKEN], timeoutSeconds: 30 }, async (req) => {
     const m = await getMember(req);
     const d = req.data || {};
     if (d.op === 'add') {
       const v = await view(m);
+      if (d.kind === 'action') return addAction(m, v, { entity_id: d.entity_id, action: d.action, atMs: d.at });
       return addReminder(m, v, { text: d.text, atMs: d.at });
     }
     if (d.op === 'update') return changeReminder(m, d.id, { text: d.text, atMs: d.at });

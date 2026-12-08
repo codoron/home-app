@@ -457,7 +457,8 @@ exports.reminders = onSchedule({ schedule: 'every 1 minutes', timeZone: 'Asia/Je
   if (!due.docs.length) return;
   const cfg = await getCfg();
   let tts = cfg.ttsEntity, lang = cfg.ttsLanguage;
-  if (!tts) {
+  // the TTS engine is only needed when something is to be spoken (not for scheduled device actions)
+  if (!tts && due.docs.some((d) => d.data().kind !== 'action')) {
     const states = await ha('/api/states');
     const ids = states.map((s) => s.entity_id).filter((e) => dom(e) === 'tts');
     tts = ids.find((e) => /cloud/.test(e)) || ids.find((e) => /google/.test(e)) || ids[0];
@@ -473,6 +474,7 @@ exports.reminders = onSchedule({ schedule: 'every 1 minutes', timeZone: 'Asia/Je
       tx.update(d.ref, { status: 'sending' }); return true;
     });
     if (!claimed) continue;
+    if (r.kind === 'action') { await runScheduled(d, r); continue; }
     // only a Hebrew first name: an English or hyphenated full name comes out garbled in Hebrew TTS
     const first = String(r.name || '').trim().split(/\s+/)[0].replace(/[-–־].*$/, '');
     const text = String(r.text || '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '').trim();
@@ -490,3 +492,30 @@ exports.reminders = onSchedule({ schedule: 'every 1 minutes', timeZone: 'Asia/Je
     }
   }
 });
+
+// A scheduled device action (reminders doc with kind 'action'): re-checked with the member's current permissions, then run.
+// Push only when it finally fails (to the one who set it; for the tablet, to the parents).
+async function runScheduled(d, r) {
+  try {
+    const snap = await db.doc('members/' + r.email).get();
+    if (!snap.exists) throw new HttpsError('permission-denied', 'החבר כבר לא באפליקציה');
+    const m = { email: r.email, ...snap.data() };
+    const v = await view(m);
+    await runCalls(m, v, [r.call]);
+    await d.ref.update({ status: 'done', doneAt: Date.now() });
+    console.log('scheduled action done', r.call.e, r.call.s);
+  } catch (e) {
+    const tries = (r.tries || 0) + 1;
+    const final = tries >= 3 || e.code === 'permission-denied' || e.code === 'invalid-argument';
+    await d.ref.update(final ? { status: 'failed', tries, error: e.message } : { status: 'pending', tries, error: e.message });
+    console.error('scheduled action failed', d.id, e.message);
+    if (final) {
+      try {
+        const all = await alerts.recipients();
+        const to = all.filter((x) => x.email === r.email);   // the tablet isn't a push recipient
+        const target = to.length ? to : all.filter((x) => x.role === 'parent');
+        await alerts.push(target, '⚠️ פעולה מתוזמנת לא בוצעה', r.text + (e.message ? ' · ' + e.message : ''), 'sched-' + d.id);
+      } catch (pe) { console.error('scheduled action push', pe.message); }
+    }
+  }
+}
